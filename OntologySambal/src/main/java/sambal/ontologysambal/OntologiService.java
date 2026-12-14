@@ -106,6 +106,8 @@ public class OntologiService {
         }
         return out;
     }
+    
+    
 
     private static boolean blank(String s) {
         return s == null || s.isBlank();
@@ -146,32 +148,101 @@ public class OntologiService {
                 opt(NS + "Cemilan", "Cemilan")));
         return o;
     }
+    private static final Set<String> KATA_BUANG = Set.of("sambal","yang","dengan","dari","di","ke","untuk",
+        "pakai","memakai","menggunakan","bahan","bahannya","berbahan","terbuat","dibuat","dimakan",
+        "dimakannya","disantap","disajikan","dihidangkan","cocok","pendamping","lauk","alat","peralatan",
+        "teknik","cara","dimasak","diolah","asal","berasal","daerah","provinsi","kota","kabupaten","khas",
+        "dan","atau","mengandung","campuran");
 
-    /* ---------------- daftar sambal (SPARQL) ---------------- */
+    private static final String[] FACETS = {"nama", "bahan", "sajian", "alat", "teknik", "daerah"};
+    private static final Map<String, String> LABEL_FACET = Map.of("nama", "Nama / ciri", "bahan", "Bahan",
+            "sajian", "Disajikan dengan", "alat", "Alat", "teknik", "Teknik", "daerah", "Daerah");
 
-    public List<Map<String, Object>> daftar(String cari, String jenis, String pedas,
-                                            String bahan, String sajian) {
+    private static String norm(String v) {
+        return "CONCAT(\" \",REPLACE(LCASE(STR(" + v + ")),\"[^a-z0-9]+\",\" \"))";
+    }
+
+    private static String viaJalur(String jalur) {
+        return "EXISTS { ?s " + jalur + " ?e . ?e (rdfs:label|:Sinonim) ?x . FILTER(CONTAINS(" + norm("?x") + ", ?fCari)) }";
+    }
+
+    private static String viaBahanDasar(String jalur) {
+        return "EXISTS { ?s " + jalur + " ?e . ?e :BerbahanDasar ?bd . ?bd (rdfs:label|:Sinonim) ?y . FILTER(CONTAINS(" + norm("?y") + ", ?fCari)) }";
+    }
+
+    private static String filterMode(String mode) {
+        switch (mode) {
+            case "nama":
+                return "CONTAINS(" + norm("?nama") + ", ?fCari) || EXISTS { ?s :RasaSambal|:TeksturSambal|:WarnaSambal ?x0 . FILTER(CONTAINS(" + norm("?x0") + ", ?fCari)) }";
+            case "bahan":
+                return viaJalur(":MenggunakanBahanPenyedap|:MenggunakanBahanPedas") + " || " + viaBahanDasar(":MenggunakanBahanPenyedap");
+            case "sajian":
+                return viaJalur(":DisajikanUntuk") + " || " + viaBahanDasar(":DisajikanUntuk");
+            case "alat":
+                return viaJalur(":DibuatDenganAlat");
+            case "teknik":
+                return viaJalur(":MenggunakanTeknikPenghancuran|:MenggunakanTeknikPemasakan|:MenggunakanTeknikPengawetan");
+            case "daerah":
+                return "CONTAINS(" + norm("?asal") + ", ?fCari) || " + viaJalur(":BerasalDariProvinsi");
+            default:
+                StringBuilder sb = new StringBuilder();
+                for (String f : FACETS) {
+                    if (sb.length() > 0) sb.append(" || ");
+                    sb.append("(").append(filterMode(f)).append(")");
+                }
+                return sb.toString();
+        }
+    }
+
+    private static String[] parseCari(String cari) {
+        if (cari == null || cari.isBlank()) return new String[]{"semua", ""};
+        String n = cari.toLowerCase().replaceAll("[^a-z0-9]+", " ").trim();
+        String mode;
+        if (n.matches(".*\\b(dimakan|dimakannya|disantap|disajikan|dihidangkan|pendamping|lauk|cocok)\\b.*")) mode = "sajian";
+        else if (n.matches(".*\\b(alat|peralatan)\\b.*")) mode = "alat";
+        else if (n.matches(".*\\b(teknik|cara|dimasak|diolah)\\b.*")) mode = "teknik";
+        else if (n.matches(".*\\b(bahan|bahannya|berbahan|pakai|memakai|menggunakan|mengandung|campuran|terbuat|dibuat)\\b.*")) mode = "bahan";
+        else if (n.matches(".*\\b(asal|berasal|daerah|provinsi|kota|kabupaten|khas|dari)\\b.*")) mode = "daerah";
+        else mode = "semua";
+        StringBuilder kata = new StringBuilder();
+        for (String w : n.split(" ")) {
+            if (!w.isEmpty() && !KATA_BUANG.contains(w)) kata.append(kata.length() > 0 ? " " : "").append(w);
+        }
+        return new String[]{mode, kata.toString()};
+    }
+
+    /** "Padang" + "Sumatera Barat" -> "Padang, Sumatera Barat" */
+    private static String asalLengkap(String asal, String prov) {
+        if (prov.isEmpty() || prov.equalsIgnoreCase("Nusantara")) return asal;
+        if (asal.isEmpty()) return prov;
+        if (asal.toLowerCase().contains(prov.toLowerCase())) return asal;
+        return asal + ", " + prov;
+    }
+
+    public List<Map<String, Object>> daftar(String cari, String jenis, String pedas, String bahan, String sajian) {
+        String[] pc = parseCari(cari);
+        List<Map<String, Object>> hasil = jalankan(pc[0], pc[1], jenis, pedas, bahan, sajian);
+        if (hasil.isEmpty() && !pc[0].equals("semua")) {
+            hasil = jalankan("semua", pc[1], jenis, pedas, bahan, sajian);
+        }
+        return hasil;
+    }
+
+    private List<Map<String, Object>> jalankan(String mode, String kata, String jenis, String pedas,
+                                               String bahan, String sajian) {
         StringBuilder q = new StringBuilder(PREFIX);
-        q.append("SELECT DISTINCT ?s ?nama ?asal ?jenis ?tk WHERE {\n");
+        q.append("SELECT DISTINCT ?s ?nama ?asal ?provL ?jenis ?tk WHERE {\n");
         q.append("  VALUES ?jenis { :SambalMatang :SambalMentah }\n");
         q.append("  ?s a ?jenis .\n");
         q.append("  OPTIONAL { ?s :NamaSambal ?nama }\n");
         q.append("  OPTIONAL { ?s :AsalDaerah ?asal }\n");
+        q.append("  OPTIONAL { ?s :BerasalDariProvinsi ?prov . ?prov rdfs:label ?provL }\n");
         q.append("  OPTIONAL { ?s :MemilikiKepedasan ?tk }\n");
         if (!blank(jenis))  q.append("  FILTER(?jenis = ?fJenis)\n");
         if (!blank(pedas))  q.append("  FILTER EXISTS { ?s :MemilikiKepedasan ?fPedas }\n");
         if (!blank(bahan))  q.append("  FILTER EXISTS { ?s :MenggunakanBahanPedas ?fBahan }\n");
         if (!blank(sajian)) q.append("  FILTER EXISTS { ?s :DisajikanUntuk ?d . ?d a ?fSajian }\n");
-        if (!blank(cari)) {
-            q.append("  FILTER(\n");
-            q.append("    CONTAINS(REPLACE(LCASE(STR(?nama)),\"[^a-z0-9]\",\"\"), ?fCari)\n");
-            q.append(" || CONTAINS(REPLACE(LCASE(STR(?asal)),\"[^a-z0-9]\",\"\"), ?fCari)\n");
-            q.append(" || EXISTS { ?s ?rel ?o . ?o rdfs:label ?lbl .\n");
-            q.append("      FILTER(CONTAINS(REPLACE(LCASE(STR(?lbl)),\"[^a-z0-9]\",\"\"), ?fCari)) }\n");
-            q.append(" || EXISTS { ?s :RasaSambal|:TeksturSambal|:WarnaSambal ?lit .\n");
-            q.append("      FILTER(CONTAINS(REPLACE(LCASE(STR(?lit)),\"[^a-z0-9]\",\"\"), ?fCari)) }\n");
-            q.append("  )\n");
-        }
+        if (!blank(kata))   q.append("  FILTER(").append(filterMode(mode)).append(")\n");
         q.append("}\nORDER BY ?nama");
 
         ParameterizedSparqlString pss = new ParameterizedSparqlString(q.toString());
@@ -179,7 +250,7 @@ public class OntologiService {
         if (!blank(pedas))  pss.setIri("fPedas", pedas);
         if (!blank(bahan))  pss.setIri("fBahan", bahan);
         if (!blank(sajian)) pss.setIri("fSajian", sajian);
-        if (!blank(cari))   pss.setLiteral("fCari", cari.toLowerCase().replaceAll("[^a-z0-9]", ""));
+        if (!blank(kata))   pss.setLiteral("fCari", " " + kata);
 
         List<Map<String, Object>> out = new ArrayList<>();
         try (QueryExecution qe = QueryExecutionFactory.create(pss.asQuery(), model)) {
@@ -190,7 +261,9 @@ public class OntologiService {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("id", s.getURI());
                 m.put("nama", pretty(qs.contains("nama") ? qs.getLiteral("nama").getString().trim() : label(s)));
-                m.put("asal", qs.contains("asal") ? qs.getLiteral("asal").getString().trim() : "");
+                String asal = qs.contains("asal") ? qs.getLiteral("asal").getString().trim() : "";
+                String provL = qs.contains("provL") ? qs.getLiteral("provL").getString().trim() : "";
+                m.put("asal", asalLengkap(asal, provL));
                 m.put("jenis", qs.getResource("jenis").getLocalName().replace("Sambal", ""));
                 if (qs.contains("tk")) {
                     String l = label(qs.getResource("tk"));
@@ -203,9 +276,39 @@ public class OntologiService {
                 out.add(m);
             }
         }
+
+        if (!blank(kata)) { // chip "ketemu lewat apa": Bahan / Disajikan dengan / Alat / ...
+            String[] facets = mode.equals("semua") ? FACETS : new String[]{mode};
+            Map<String, Set<String>> ids = new LinkedHashMap<>();
+            for (String f : facets) ids.put(f, idsFacet(f, kata));
+            for (Map<String, Object> m : out) {
+                List<String> alasan = new ArrayList<>();
+                for (Map.Entry<String, Set<String>> e : ids.entrySet()) {
+                    if (e.getValue().contains((String) m.get("id"))) alasan.add(LABEL_FACET.get(e.getKey()));
+                }
+                m.put("alasan", alasan);
+            }
+        }
         return out;
     }
 
+    private Set<String> idsFacet(String facet, String kata) {
+        String q = PREFIX + "SELECT DISTINCT ?s WHERE {\n"
+                + "  VALUES ?jenis { :SambalMatang :SambalMentah }\n  ?s a ?jenis .\n"
+                + "  OPTIONAL { ?s :NamaSambal ?nama }\n  OPTIONAL { ?s :AsalDaerah ?asal }\n"
+                + "  FILTER(" + filterMode(facet) + ")\n}";
+        ParameterizedSparqlString pss = new ParameterizedSparqlString(q);
+        pss.setLiteral("fCari", " " + kata);
+        Set<String> ids = new HashSet<>();
+        try (QueryExecution qe = QueryExecutionFactory.create(pss.asQuery(), model)) {
+            ResultSet rs = qe.execSelect();
+            while (rs.hasNext()) ids.add(rs.next().getResource("s").getURI());
+        }
+        return ids;
+    }
+    
+
+    
     /* ---------------- detail 1 sambal ---------------- */
 
     public Map<String, Object> detail(String iri) {
@@ -218,7 +321,10 @@ public class OntologiService {
         String nama = lit(s, "NamaSambal");
         d.put("nama", pretty(nama.isEmpty() ? label(s) : nama));
         d.put("jenis", s.hasProperty(RDF.type, r("SambalMentah")) ? "Mentah" : "Matang");
-        d.put("asal", lit(s, "AsalDaerah"));
+        List<String> prov = labelsOf(s, "BerasalDariProvinsi");
+        String provinsi = prov.isEmpty() ? "" : prov.get(0);
+        d.put("asal", asalLengkap(lit(s, "AsalDaerah"), provinsi));
+        d.put("provinsi", provinsi);
         d.put("rasa", lit(s, "RasaSambal"));
         d.put("tekstur", lit(s, "TeksturSambal"));
         d.put("warna", lit(s, "WarnaSambal"));
@@ -253,7 +359,7 @@ public class OntologiService {
 
         List<String> alat = new ArrayList<>();
         for (String a : lines(lit(s, "NamaAlat"), "[\\n\\r,;]+")) alat.add(cap(a));
-        d.put("alat", alat);
+        d.put("alat", labelsOf(s, "DibuatDenganAlat"));
 
         List<String> teknik = new ArrayList<>();
         teknik.addAll(labelsOf(s, "MenggunakanTeknikPenghancuran"));
@@ -279,6 +385,9 @@ public class OntologiService {
             if (st.getPredicate().equals(RDF.type) && OWL2.NamedIndividual.equals(st.getObject())) continue;
             triples.add(List.of(qname(s), qname(st.getPredicate()), objText(st.getObject())));
         }
+        List<String> sinonim = new ArrayList<>();
+        for (StmtIterator it = s.listProperties(p("Sinonim")); it.hasNext();) sinonim.add(it.next().getString());
+        d.put("sinonim", sinonim);
         d.put("triples", triples);
         return d;
     }

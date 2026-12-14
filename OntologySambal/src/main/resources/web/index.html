@@ -49,7 +49,10 @@ button.reset{background:var(--red);color:#fff;border:0;border-radius:12px;paddin
 .chilis{display:flex;gap:4px}
 .chili{width:13px;height:6px;border-radius:6px;background:#ddd0cd;transform:rotate(-35deg)}
 .chili.on{background:var(--red)}
-.empty{padding:40px 20px;text-align:center;color:var(--mute)}
+.empty.why{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.why span{font-size:10px;font-weight:700;background:#e8f4ea;color:#2d6a3a;border-radius:8px;padding:3px 8px}
+[data-q]{cursor:pointer}
+[data-q]:hover{border-color:var(--red);color:var(--red)}
 .hero{height:242px;position:relative;background:linear-gradient(135deg,#a3201b,#5a0a10);color:#fff;overflow:hidden}
 .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(40,5,5,.9),rgba(40,5,5,.15))}
 .hero .in{position:absolute;left:30px;right:30px;bottom:22px;z-index:2}
@@ -201,6 +204,7 @@ async function loadList() {
     <div class="card ${x.id===state.id?'on':''}" data-id="${esc(x.id)}">
       <div class="thumb">${img(fotoUrl(x.nama))}</div>
       <div class="cb">
+        ${(x.alasan||[]).length ? `<div class="why">${x.alasan.map(a => `<span>${esc(a)}</span>`).join('')}</div>` : ''}
         <div><h3>${esc(x.nama)}</h3><div class="loc">📍 ${esc(x.asal || '-')}</div></div>
         <div class="row"><span class="tag ${x.jenis==='Mentah'?'mentah':''}">${esc(x.jenis.toUpperCase())}</span>${chilis(x.level)}</div>
       </div>
@@ -228,6 +232,7 @@ function renderDetail() {
       <div class="in">
         <div class="badges"><span class="badge">📍 ${esc((d.asal||'-').toUpperCase())}</span>${d.kepedasan ? `<span class="badge hot">🔥 ${esc(d.kepedasan.toUpperCase())}</span>` : ''}</div>
         <h2>${esc(d.nama)}</h2><p>${esc(desc)}</p>
+        ${(d.sinonim||[]).length ? `<p>Juga dikenal: ${esc(d.sinonim.join(', '))}</p>` : ''}
       </div>
     </div>
     <div class="tabs">${TABS.map(([k,l]) => `<button data-t="${k}" class="${k===state.tab?'on':''}">${l}</button>`).join('')}</div>
@@ -241,33 +246,34 @@ const none = t => `<div class="empty" style="padding:20px">${t}</div>`;
 
 function ringkasan(d) {
   return `<div class="cols">
-    <div>${kv('Rasa', d.rasa)}${kv('Warna', d.warna)}${kv('Asal daerah', d.asal)}</div>
+    <div>${kv('Rasa', d.rasa)}${kv('Warna', d.warna)}${kv('Asal daerah', d.asal)}${kv('Provinsi', d.provinsi)}</div>
     <div>${kv('Tekstur', d.tekstur)}${kv('Lama proses', d.lama)}${kv('Jenis', d.jenis)}</div>
     <div class="quote">${esc(d.teknikDesc || 'Data teknik belum diisi di ontologi.')}</div>
   </div>`;
 }
 function bahan(d) {
-  const chips = (a, cls) => a.length ? a.map(x => `<span class="chip ${cls}">${esc(x)}</span>`).join('') : '<span class="loc">-</span>';
+  const chips = (a, cls) => a.length ? a.map(x => `<span class="chip ${cls}" data-q="bahannya ${esc(x)}">${esc(x)}</span>`).join('') : '<span class="loc">-</span>';
   return `<div class="two">
       <div><p class="sec">BAHAN PEDAS</p>${chips(d.bahanPedas,'red')}</div>
       <div><p class="sec">BAHAN PENYEDAP</p>${chips(d.bahanPenyedap,'')}</div>
     </div>
     <p class="sec" style="margin-top:18px">TAKARAN</p>
-    <div class="qty">${d.takaran.map(x => `<div>${esc(x)}</div>`).join('') || none('Takaran belum ada')}</div>`;
-}
-function cara(d) {
-  if (!d.langkah.length) return none('Langkah pembuatan belum ada');
-  return `<div class="steps">${d.langkah.map((l,i) => `<div class="step"><i>${i+1}</i><div>${esc(l)}</div></div>`).join('')}</div>`;
+    <div class="qty">${d.takaran.map(x => `<div>${esc(x)}</div>`).join('') || none('Takaran belum ada')}</div>
+    <p class="loc" style="margin-top:14px">💡 Klik bahan untuk melihat sambal lain yang memakainya.</p>`;
 }
 function alat(d) {
   return `<div class="two" style="grid-template-columns:2fr 1fr">
-    <div><p class="sec">ALAT</p><div class="tools">${d.alat.map(a => `<div class="tool"><b>🍴</b>${esc(a)}</div>`).join('') || none('-')}</div></div>
-    <div><p class="sec">TEKNIK UTAMA</p>${d.teknik.map(t => `<span class="chip red">${esc(t)}</span>`).join('') || '<span class="loc">-</span>'}</div>
+    <div><p class="sec">ALAT</p><div class="tools">${d.alat.map(a => `<div class="tool" data-q="alat ${esc(a)}"><b>🍴</b>${esc(a)}</div>`).join('') || none('-')}</div></div>
+    <div><p class="sec">TEKNIK UTAMA</p>${d.teknik.map(t => `<span class="chip red" data-q="teknik ${esc(t)}">${esc(t)}</span>`).join('') || '<span class="loc">-</span>'}</div>
   </div>`;
 }
 function sajian(d) {
   if (!d.sajian.length) return none('Belum ada data sajian');
-  return `<div class="dishes">${d.sajian.map(s => `<div class="dish">${img('img/sajian/' + slug(s.id) + '.jpg')}<span>${esc(s.id)}</span></div>`).join('')}</div>`;
+  return `<div class="dishes">${d.sajian.map(s => `<div class="dish" data-q="dimakan dengan ${esc(s.id)}">${img('img/sajian/' + slug(s.id) + '.jpg')}<span>${esc(s.id)}</span></div>`).join('')}</div>`;
+}
+function cara(d) {
+  if (!d.langkah.length) return none('Langkah pembuatan belum ada');
+  return `<div class="steps">${d.langkah.map((l,i) => `<div class="step"><i>${i+1}</i><div>${esc(l)}</div></div>`).join('')}</div>`;
 }
 function rdf(d) {
   return `<table><thead><tr><th>SUBJEK</th><th>PREDIKAT</th><th>OBJEK</th></tr></thead><tbody>
@@ -275,6 +281,13 @@ function rdf(d) {
   </tbody></table>`;
 }
 
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-q]');
+  if (!t) return;
+  $('cari').value = t.dataset.q;
+  loadList();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+});
 init().catch(e => { document.body.insertAdjacentHTML('beforeend', '<pre style="color:#c00;padding:20px">Gagal load: ' + esc(e.message) + '</pre>'); });
 </script>
 </body>
